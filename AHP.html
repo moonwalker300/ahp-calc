@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>AHP 3准则正确版</title>
+<style>
+body{font-family:Segoe UI,Roboto,Helvetica;margin:0;padding:20px;background:#f7f7f7}
+h3{color:#005ce6;margin-top:30px}
+textarea{width:360px;height:100px;font-size:15px}
+button{padding:9px 22px;font-size:16px;margin-top:10px}
+#resBox{margin-top:25px;background:#fff;padding:18px;border-radius:7px;box-shadow:0 0 9px rgba(0,0,0,.12)}
+table{border-collapse:collapse;width:100%;margin-top:10px}
+th,td{border:1px solid #ccc;padding:6px 12px;text-align:center}
+.ok{color:green}.fail{color:red}
+canvas{margin:15px 8px 0 0}
+</style>
+</head>
+<body>
+<h2>3 准则 AHP 正确版：一个准则一个方案矩阵</h2>
+
+<h3>① 准则层（3×3）</h3>
+<p>准则：产品质量 | 供应价格 | 交付能力</p>
+<textarea id="Cmat">1 5 3
+0.2 1 0.333
+0.333 3 1</textarea>
+
+<h3>② 方案层（4×4）——「在该准则下，4家对比」</h3>
+<textarea id="MatQ">1 2 3 4
+0.5 1 2 3
+0.333 0.5 1 2
+0.25 0.333 0.5 1</textarea>
+<textarea id="MatP">1 0.5 0.333 0.25
+2 1 0.5 0.333
+3 2 1 0.5
+4 3 2 1</textarea>
+<textarea id="MatD">1 3 5 7
+0.333 1 3 5
+0.2 0.333 1 3
+0.143 0.2 0.333 1</textarea>
+<br>
+<button onclick="runAHP()">综合排序</button>
+
+<div id="resBox"></div>
+<canvas id="barCri" width="480" height="280"></canvas>
+<canvas id="barSup" width="480" height="280"></canvas>
+
+<script>
+/* ---------- 基础工具 ---------- */
+const RI=[0,0,0,0.52,0.89,1.12,1.26,1.36,1.41,1.46];
+const criName=['产品质量','供应价格','交付能力'];
+
+function parseMat(str){
+    const rows=str.trim().split(/[\n\r]+/).map(l=>l.trim());
+    return rows.map(r=>r.split(/[\s,]+/).map(parseFloat));
+}
+function eigenvector(A){
+    const n=A.length;
+    let colSum=[],norm=A.map(r=>r.slice());
+    for(let j=0;j<n;j++){
+        colSum[j]=0;
+        for(let i=0;i<n;i++) colSum[j]+=A[i][j];
+    }
+    for(let j=0;j<n;j++) for(let i=0;i<n;i++) norm[i][j]/=colSum[j];
+    let w=norm.map(r=>r.reduce((a,b)=>a+b)/n);
+    let s=w.reduce((a,b)=>a+b);
+    return w.map(x=>x/s);
+}
+function lambda(A,w){
+    const n=A.length,Aw=[];
+    for(let i=0;i<n;i++){ Aw[i]=0; for(let j=0;j<n;j++) Aw[i]+=A[i][j]*w[j]; }
+    return Aw.map((v,i)=>v/w[i]).reduce((a,b)=>a+b)/n;
+}
+
+/* ---------- 主流程 ---------- */
+function runAHP(){
+    const C=parseMat(document.getElementById('Cmat').value);
+    const MatQ=parseMat(document.getElementById('MatQ').value);
+    const MatP=parseMat(document.getElementById('MatP').value);
+    const MatD=parseMat(document.getElementById('MatD').value);
+    [MatQ,MatP,MatD].forEach((m,i)=>{if(m.length!==4||m.some(r=>r.length!==4)) return alert(`矩阵 ${i+1} 请输入 4×4`)});
+
+    // 准则权重
+    const wCri=eigenvector(C);
+    const lamC=lambda(C,wCri);
+    const ciC=(lamC-3)/2, crC=ciC/RI[3];
+
+    // 方案权重
+    const wQ=eigenvector(MatQ), wP=eigenvector(MatP), wD=eigenvector(MatD);
+    const total=[0,0,0,0];
+    for(let i=0;i<4;i++) total[i]=wCri[0]*wQ[i]+wCri[1]*wP[i]+wCri[2]*wD[i];
+
+    // 输出
+    let html=`<table><tr><th>准则</th>`;
+    criName.forEach(name=>html+=`<th>${name}</th>`);
+    html+=`</tr><tr><td>权重</td>`;
+    wCri.forEach(v=>html+=`<td>${v.toFixed(4)}</td>`);
+    html+=`</tr></table>`;
+    html+=`<p>准则层 CR = ${crC.toFixed(4)} ${crC<0.1?'<span class="ok">✅通过</span>':'<span class="fail">❌未通过</span>'}</p>`;
+    html+=`<h3>供应商综合权重及排序</h3><table><tr><th>排名</th><th>供应商</th><th>综合权重</th></tr>`;
+    total.map((v,i)=>({v,i})).sort((a,b)=>b.v-a.v).forEach((o,idx)=>{
+        html+=`<tr><td>${idx+1}</td><td>S${o.i+1}</td><td>${o.v.toFixed(4)} (${(o.v*100).toFixed(2)}%)</td></tr>`;
+    });
+    html+=`</table>`;
+    document.getElementById('resBox').innerHTML=html;
+
+    drawBar(wCri,'barCri','准则层权重');
+    drawBar(total,'barSup','供应商总权重');
+}
+
+/* ---------- 画图 ---------- */
+function drawBar(vec,canvasId,title){
+    const canvas=document.getElementById(canvasId), ctx=canvas.getContext('2d');
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle='#000'; ctx.font='14px sans-serif'; ctx.fillText(title,10,18);
+    const barW=46, gap=36, left=30, top=40, maxH=150, n=vec.length;
+    vec.forEach((v,i)=>{
+        const h=v*maxH;
+        ctx.fillStyle='#005ce6'; ctx.fillRect(left+i*(barW+gap), top+maxH-h, barW, h);
+        ctx.fillStyle='#000'; ctx.fillText((v*100).toFixed(1)+'%', left+i*(barW+gap)+8, top+maxH+18);
+        const label= canvasId==='barCri'?criName[i]:`S${i+1}`;
+        ctx.fillText(label, left+i*(barW+gap)+12, top+maxH+36);
+    });
+}
+</script>
+</body>
+</html>
